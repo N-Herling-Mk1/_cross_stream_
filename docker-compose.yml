@@ -1,0 +1,33 @@
+# CROSS-STREAM · docker compose
+#   engine : Navidrome — scans /music, streams, transcodes, speaks the Subsonic API
+#   deck   : nginx — serves our UI (deck/www) and proxies /rest/* to the engine
+# Settings come from .env (copy .env.example). Start:  docker compose up -d
+name: cross-stream
+
+services:
+  engine:
+    image: deluan/navidrome:${NAVIDROME_TAG:-latest}
+    container_name: xs-engine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ENGINE_PORT:-4533}:4533"      # Navidrome's own admin UI: this machine only
+    environment:
+      ND_LOGLEVEL: info
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"           # no anonymous usage reports
+      ND_SCANNER_SCHEDULE: "${SCAN_SCHEDULE:-@every 1h}"   # file-watch events don't cross Docker Desktop bind mounts reliably
+      ND_LASTFM_ENABLED: "${LASTFM_ENABLED:-true}"  # artist images / bios from Last.fm; false = nothing leaves the box
+      ND_SESSIONTIMEOUT: "168h"
+    volumes:
+      - ./data/engine:/data                         # Navidrome's database + cache (gitignored)
+      - "${MUSIC_DIR:?set MUSIC_DIR in .env}:/music:ro"   # your collection, read-only
+
+  deck:
+    image: nginx:1.27-alpine
+    container_name: xs-deck
+    restart: unless-stopped
+    depends_on: [engine]
+    ports:
+      - "${DECK_BIND:-127.0.0.1}:${DECK_PORT:-8080}:80"
+    volumes:
+      - ./deck/www:/usr/share/nginx/html:ro         # edit the UI, refresh the browser: no rebuild
+      - ./deck/nginx.conf:/etc/nginx/conf.d/default.conf:ro

@@ -1,0 +1,121 @@
+"""
+###############################################################################
+#  End-to-end check of the deck UI against the SYNTHETIC MOCK ENGINE.
+#  All data here is SYNTHETIC (see tests/mock_engine.py). No real engine, no real music.
+###############################################################################
+Needs:  pip install playwright pillow  ·  playwright install chromium  ·  ffmpeg on PATH
+Run:    py tests/e2e_deck.py           -> screenshots in tests/_shots/
+"""
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+os.environ.setdefault("XS_MOCK_PORT", "8098")
+import mock_engine  # noqa: E402  (builds the SYNTHETIC library, then we serve it)
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+BASE = f"http://127.0.0.1:{mock_engine.PORT}/"
+SHOTS = os.path.join(HERE, "_shots")
+os.makedirs(SHOTS, exist_ok=True)
+fails = []
+
+
+def check(cond, msg):
+    print(("  PASS " if cond else "  FAIL ") + msg)
+    if not cond:
+        fails.append(msg)
+
+
+def main():
+    print("=" * 72 + "\n  CROSS-STREAM deck · e2e on SYNTHETIC mock engine\n" + "=" * 72)
+    srv = mock_engine.serve()
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        pg = b.new_page(viewport={"width": 1440, "height": 900})
+        errors = []
+        pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+
+        pg.goto(BASE)
+        check(pg.is_visible("#login"), "login screen on first visit")
+        pg.fill("[name=u]", "synthetic"); pg.fill("[name=p]", "wrong")
+        pg.click("#login-form button"); pg.wait_for_timeout(500)
+        check("Wrong user" in pg.inner_text("#login-msg"), "wrong password rejected (code 40)")
+        pg.fill("[name=p]", mock_engine.PASSWORD); pg.click("#login-form button")
+        pg.wait_for_selector(".card", timeout=5000)
+        check(pg.is_visible("#app"), "logged in, deck visible")
+        check(pg.locator(".section").count() >= 2, "home rows rendered")
+        pg.wait_for_timeout(600)
+        check("ENGINE OK" in pg.inner_text("#scan-text"), "scan chip reads engine status")
+        pg.screenshot(path=os.path.join(SHOTS, "01_home.png"))
+
+        pg.click(".card >> nth=0"); pg.wait_for_selector(".tracks")
+        rows = pg.locator(".tracks tbody tr").count()
+        check(rows >= 3, f"album view lists tracks ({rows})")
+        pg.click(".tracks tbody tr >> nth=0")
+        pg.wait_for_function("document.getElementById('audio').currentTime > 2.5", timeout=10000)
+        check(pg.inner_text("#np-title").startswith("SYNTHETIC Track"), "now playing title set")
+        check(pg.locator(".tracks tr.now").count() == 1, "playing row highlighted")
+        pg.wait_for_timeout(1500)
+        lit = pg.evaluate("""() => { const c = document.getElementById('spec'), g = c.getContext('2d');
+            const d = g.getImageData(c.width - 60, 0, 60, c.height).data; let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i+2] > 120 || d[i] > 200) n++; return n; }""")
+        check(lit > 50, f"spectrogram drawing live cells ({lit} bright px)")
+        check(pg.locator("#queue li").count() >= 3, "queue populated")
+        pg.screenshot(path=os.path.join(SHOTS, "02_album_playing.png"))
+
+        # seek by clicking the dial on its right side (~75% of the arc)
+        before = pg.evaluate("document.getElementById('audio').currentTime")
+        box = pg.locator("#dial").bounding_box()
+        pg.mouse.click(box["x"] + box["width"] * 0.88, box["y"] + box["height"] * 0.62)
+        pg.wait_for_timeout(400)
+        after = pg.evaluate("document.getElementById('audio').currentTime")
+        check(after > before + 5, f"dial click seeks ({before:.1f}s -> {after:.1f}s)")
+
+        pg.click("#b-next"); pg.wait_for_timeout(800)
+        check(pg.inner_text("#np-title").endswith("02"), "next track")
+        pg.click("#b-star"); pg.wait_for_timeout(400)
+        check(pg.inner_text("#b-star") == "★", "star current track")
+        pg.goto(BASE + "#/starred"); pg.wait_for_selector(".tracks")
+        check(pg.locator(".tracks tbody tr").count() == 1, "starred view shows the starred track")
+
+        pg.goto(BASE + "#/artists"); pg.wait_for_selector(".alist a")
+        check(pg.locator(".alist a").count() == 3, "artists index (3 SYNTHETIC artists)")
+        pg.click(".alist a >> nth=0"); pg.wait_for_selector(".hero")
+        check(pg.locator(".grid .card").count() >= 1, "artist page lists albums")
+
+        pg.fill("#q", "Bravo"); pg.wait_for_timeout(900)
+        check("search" in pg.url and pg.locator(".tracks tbody tr").count() >= 3, "search finds tracks")
+        pg.goto(BASE + "#/albums"); pg.wait_for_selector("#agrid .card")
+        check(pg.locator("#agrid .card").count() == 5, "albums grid (5 SYNTHETIC albums)")
+
+        pg.click("#scan"); pg.wait_for_timeout(700)
+        check("SCANNING" in pg.inner_text("#scan-text"), "rescan shows scanning state")
+        pg.screenshot(path=os.path.join(SHOTS, "03_albums_scanning.png"))
+
+        pg.keyboard.press("Space"); pg.wait_for_timeout(300)
+        paused = pg.evaluate("document.getElementById('audio').paused")
+        check(paused, "space toggles pause")
+
+        pg.reload(); pg.wait_for_selector(".card")
+        check(pg.inner_text("#np-title").endswith("02"), "queue + track restored after reload")
+
+        m = pg; m.set_viewport_size({"width": 390, "height": 844})   # same page: stays signed in
+        m.goto(BASE + "#/album/al3"); m.wait_for_selector(".tracks")
+        m.screenshot(path=os.path.join(SHOTS, "04_mobile.png"))
+        check(m.is_visible("#mini"), "mobile mini-player bar")
+        m.click("#mini"); m.wait_for_timeout(400)
+        m.screenshot(path=os.path.join(SHOTS, "05_mobile_deck.png"))
+
+        real = [e for e in errors if "favicon" not in e and "fonts.g" not in e]
+        check(not real, f"no console errors ({real[:3]})")
+        b.close()
+    srv.shutdown()
+    print("=" * 72 + f"\n  {'ALL PASS' if not fails else str(len(fails)) + ' FAILED'}  (SYNTHETIC mock engine)\n" + "=" * 72)
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()

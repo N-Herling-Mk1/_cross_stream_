@@ -1,0 +1,8 @@
+.env
+data/
+__pycache__/
+*.pyc
+tests/_synthetic_library/
+tests/_shots/
+.DS_Store
+Thumbs.db

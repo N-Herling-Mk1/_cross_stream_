@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- CROSS-STREAM mark: two signal streams crossing -->
+  <rect x="1" y="1" width="62" height="62" rx="10" fill="#03070b" stroke="#19e6ff" stroke-opacity=".35" stroke-width="2"/>
+  <path d="M8 14 C 20 14, 22 20, 32 32 S 44 50, 56 50" stroke="#19e6ff" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M8 50 C 20 50, 22 44, 32 32 S 44 14, 56 14" stroke="#ff6a1a" stroke-width="4.5" stroke-linecap="round"/>
+  <g fill="#ffb000"><rect x="10" y="27" width="4" height="10" rx="1"/><rect x="17" y="24" width="4" height="16" rx="1" opacity=".75"/>
+  <rect x="43" y="24" width="4" height="16" rx="1" opacity=".75"/><rect x="50" y="27" width="4" height="10" rx="1"/></g>
+  <circle cx="32" cy="32" r="4" fill="#fff1dc"/>
+</svg>

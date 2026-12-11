@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CROSS-STREAM</title>
+<meta name="theme-color" content="#03070b">
+<link rel="icon" type="image/svg+xml" href="img/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Share+Tech+Mono&family=Exo+2:wght@300;400;600&display=swap">
+<link rel="stylesheet" href="css/deck.css">
+</head>
+<body>
+<div id="busy" class="busy" aria-hidden="true"></div>
+
+<!-- ============================================================ login -->
+<section id="login" class="login" hidden>
+  <form id="login-form" class="login-card" autocomplete="on">
+    <img src="img/logo.svg" alt="" width="72" height="72">
+    <h1>CROSS<span>-</span>STREAM</h1>
+    <p class="sub">engine link required</p>
+    <label>User<input name="u" autocomplete="username" required spellcheck="false"></label>
+    <label>Password<input name="p" type="password" autocomplete="current-password" required></label>
+    <label class="check"><input type="checkbox" name="remember" checked> Stay signed in on this device</label>
+    <button type="submit">CONNECT</button>
+    <p id="login-msg" class="msg" role="alert"></p>
+    <p class="hint">Your Navidrome account. First run: create the admin at <code>http://127.0.0.1:4533</code>.</p>
+  </form>
+</section>
+
+<!-- ============================================================ app -->
+<div id="app" class="app" hidden>
+  <header class="top">
+    <a class="brand" href="#/home"><img src="img/logo.svg" alt="" width="34" height="34"><b>CROSS<span>-</span>STREAM</b></a>
+    <form id="search-form" class="search" role="search">
+      <input id="q" type="search" placeholder="Search artists, albums, tracks   /" autocomplete="off" spellcheck="false">
+    </form>
+    <button id="scan" class="chip scan" title="Library scan status (click to rescan)">
+      <i class="led"></i><span id="scan-text">ENGINE</span><em class="bar"><u id="scan-bar"></u></em>
+    </button>
+    <div class="who"><span id="who"></span><button id="logout" class="ghost" title="Sign out">⏻</button></div>
+  </header>
+
+  <nav class="rail" aria-label="Library">
+    <a href="#/home" data-nav="home"><i>◈</i>Deck</a>
+    <a href="#/albums" data-nav="albums"><i>▦</i>Albums</a>
+    <a href="#/artists" data-nav="artists"><i>☰</i>Artists</a>
+    <a href="#/starred" data-nav="starred"><i>★</i>Starred</a>
+    <button id="mix" class="rail-btn"><i>⤮</i>Random mix</button>
+    <div class="rail-foot">
+      <label>Quality
+        <select id="quality">
+          <option value="0">Original</option><option value="320">320 kbps</option>
+          <option value="192">192 kbps</option><option value="128">128 kbps</option>
+        </select>
+      </label>
+      <p class="keys">space play · ←/→ seek · shift+←/→ track · / search</p>
+    </div>
+  </nav>
+
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <aside class="deck" aria-label="Now playing">
+    <button id="deck-close" class="deck-close" title="Close">▾</button>
+    <div class="np">
+      <img id="np-art" class="np-art" src="img/nocover.svg" alt="">
+      <div class="np-meta">
+        <p class="kick">NOW PLAYING</p>
+        <h2 id="np-title">—</h2>
+        <p id="np-artist" class="np-artist"></p>
+        <p id="np-album" class="np-album"></p>
+        <p id="np-tech" class="np-tech"></p>
+      </div>
+    </div>
+    <canvas id="dial" class="dial" aria-label="Track progress (click to seek)"></canvas>
+    <div class="transport">
+      <button id="b-shuffle" class="t-mode" title="Shuffle">⤮</button>
+      <button id="b-prev" title="Previous">⏮</button>
+      <button id="b-play" class="t-play" title="Play / pause">▶</button>
+      <button id="b-next" title="Next">⏭</button>
+      <button id="b-repeat" class="t-mode" title="Repeat">⟲</button>
+    </div>
+    <div class="vol"><span>VOL</span><input id="vol" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume"><button id="b-star" class="ghost" title="Star this track">☆</button></div>
+    <div class="spec-wrap"><p class="kick">SPECTRUM <em>32 Hz – 16 kHz · log</em></p><canvas id="spec" class="spec"></canvas></div>
+    <div class="queue-wrap">
+      <p class="kick">QUEUE <em id="q-count"></em></p>
+      <ol id="queue" class="queue"></ol>
+    </div>
+  </aside>
+
+  <!-- compact bar for small screens -->
+  <div class="mini" id="mini">
+    <img id="mini-art" src="img/nocover.svg" alt="">
+    <div><b id="mini-title">—</b><span id="mini-artist"></span></div>
+    <button id="mini-play">▶</button>
+    <u id="mini-bar"></u>
+  </div>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<audio id="audio" preload="auto"></audio>
+
+<script src="js/md5.js"></script>
+<script src="js/subsonic.js"></script>
+<script src="js/viz.js"></script>
+<script src="js/player.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
