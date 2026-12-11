@@ -15,11 +15,11 @@ The zip holds the whole repository (no `.git`), so the commits are yours.
        git init -b main
        git add -A
        git status --short                # no .env, no data\, no tests\_synthetic_library
-       git commit -m "CROSS-STREAM mk1: Navidrome engine + deck UI"
+       git commit -m "CROSS-STREAM mk1.5: engine, deck, users, libraries, channels"
        git remote add origin https://github.com/N-Herling-Mk1/_cross_stream_.git
 
    Push when you're ready (not done here). Delete this APPLY.md afterwards if you like.
 
-4. At home: follow "Run it" in README.md.
+4. At home: follow "Run it" in README.md (note step 5: the radio user).
 
 Note: unlike CROSSBONES, GitHub Pages can't run this; it needs Docker and your music. The repo is the code only.

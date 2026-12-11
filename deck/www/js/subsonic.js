@@ -8,6 +8,7 @@
   const KEY = "xs.auth";
 
   let auth = null;          // { u, s, t }
+  let lib = "";             // selected library (musicFolderId); "" = every library this user can see
   const listeners = { busy: [] };
   let inflight = 0;
 
@@ -29,11 +30,16 @@
       const s = sessionStorage.getItem(KEY) || localStorage.getItem(KEY);
       auth = s ? JSON.parse(s) : null;
     } catch (e) { auth = null; }
+    if (auth) loadLib();
     return !!auth;
   }
 
+  function libKey() { return `xs.lib.${auth?.u || ""}`; }
+  function loadLib() { try { lib = localStorage.getItem(libKey()) || ""; } catch (e) { lib = ""; } }
+  function setLib(id) { lib = id ? String(id) : ""; try { localStorage.setItem(libKey(), lib); } catch (e) { /* not remembered */ } }
+
   function logout() {
-    auth = null;
+    auth = null; lib = "";
     try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ }
   }
 
@@ -81,6 +87,7 @@
     try {
       const res = await call("ping");
       store(remember);
+      loadLib();
       return res;
     } catch (e) {
       auth = null;
@@ -94,21 +101,25 @@
     download: id => `rest/download?${params({ id })}`,
   };
 
+  const L = () => ({ musicFolderId: lib || undefined });     // library filter for library-wide calls
+
   const S = {
     API_VERSION, ApiError, call, login, logout, restore, url,
     user: () => auth?.u || "",
+    library: () => lib, setLibrary: setLib,
+    libraries: () => call("getMusicFolders").then(r => r.musicFolders?.musicFolder || []),
     on: (ev, f) => listeners[ev]?.push(f),
     // ---- endpoints used by the deck
     ping: () => call("ping"),
-    artists: () => call("getArtists").then(r => (r.artists?.index || [])),
+    artists: () => call("getArtists", L()).then(r => (r.artists?.index || [])),
     artist: id => call("getArtist", { id }).then(r => r.artist),
     album: id => call("getAlbum", { id }).then(r => r.album),
     albumList: (type, size = 24, offset = 0, extra = {}) =>
-      call("getAlbumList2", { type, size, offset, ...extra }).then(r => r.albumList2?.album || []),
-    search: (query, n = 20) => call("search3", { query, artistCount: n, albumCount: n, songCount: n * 2 })
+      call("getAlbumList2", { type, size, offset, ...L(), ...extra }).then(r => r.albumList2?.album || []),
+    search: (query, n = 20) => call("search3", { query, artistCount: n, albumCount: n, songCount: n * 2, ...L() })
       .then(r => r.searchResult3 || {}),
-    starred: () => call("getStarred2").then(r => r.starred2 || {}),
-    randomSongs: (size = 50) => call("getRandomSongs", { size }).then(r => r.randomSongs?.song || []),
+    starred: () => call("getStarred2", L()).then(r => r.starred2 || {}),
+    randomSongs: (size = 50) => call("getRandomSongs", { size, ...L() }).then(r => r.randomSongs?.song || []),
     star: id => call("star", { id }),
     unstar: id => call("unstar", { id }),
     scrobble: (id, submission) => call("scrobble", { id, submission: submission ? "true" : "false", time: Date.now() }),

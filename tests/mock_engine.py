@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,6 +34,7 @@ ROOT = os.path.dirname(HERE)
 WWW = os.path.join(ROOT, "deck", "www")
 LIB = os.path.join(HERE, "_synthetic_library")
 USER, PASSWORD = "synthetic", "synthetic-test-only"
+USERS = {USER: PASSWORD, "synthetic-b": "synthetic-test-only-b"}     # two SYNTHETIC accounts: per-user state tests
 PORT = int(os.environ.get("XS_MOCK_PORT", "8099"))
 
 # ------------------------------------------------------------------------------ synthetic catalogue
@@ -88,6 +90,9 @@ def build_library():
 
 
 CAT = build_library()
+LIBS = {1: "SYNTHETIC Library One", 2: "SYNTHETIC Library Two"}
+ART_LIB = {"ar1": 1, "ar2": 1, "ar3": 2}
+PLAYLISTS = {"pl1": {"name": "SYNTHETIC Playlist", "songs": ["so1", "so5", "so9"], "public": True}}
 STARRED = set()
 SCAN = {"scanning": False, "until": 0}
 
@@ -151,14 +156,33 @@ def artist_id3(ar):
 
 def handle(endpoint, q):
     u, t, s = q.get("u", [""])[0], q.get("t", [""])[0], q.get("s", [""])[0]
-    if u != USER or t != hashlib.md5((PASSWORD + s).encode()).hexdigest():
+    if u not in USERS or t != hashlib.md5((USERS[u] + s).encode()).hexdigest():
         return err(40, "Wrong username or password")
-    albums = list(CAT["albums"])
+    libs = [int(x) for x in q.get("musicFolderId", [])]
+    in_lib = lambda ar_id: not libs or ART_LIB[ar_id] in libs
+    albums = [a for a in CAT["albums"] if in_lib(CAT["albums"][a]["artistId"])]
+    song_ids = [s for s in CAT["songs"] if in_lib(CAT["songs"][s]["artistId"])]
+    artists = [a for a in CAT["artists"] if in_lib(a["id"])]
+    if any(l not in LIBS for l in libs):
+        return err(70, "Library not found or not accessible")
+    if endpoint == "getMusicFolders":
+        return ok(musicFolders={"musicFolder": [{"id": k, "name": v} for k, v in LIBS.items()]})
+    if endpoint == "getPlaylists":
+        return ok(playlists={"playlist": [{"id": k, "name": p["name"], "songCount": len(p["songs"]), "duration": SECS * len(p["songs"]),
+                                           "public": p["public"], "owner": "synthetic", "created": "2026-12-11T00:00:00Z",
+                                           "changed": "2026-12-11T00:00:00Z"} for k, p in PLAYLISTS.items()]})
+    if endpoint == "getPlaylist":
+        p = PLAYLISTS.get(q.get("id", [""])[0])
+        if not p: return err(70, "Playlist not found")
+        return ok(playlist={"id": q["id"][0], "name": p["name"], "songCount": len(p["songs"]), "entry": [child(s) for s in p["songs"]]})
+    if endpoint == "getSongsByGenre":
+        g = q.get("genre", [""])[0]
+        return ok(songsByGenre={"song": [child(s) for s in song_ids if CAT["songs"][s]["genre"] == g]})
     if endpoint == "ping":
         return ok()
     if endpoint == "getArtists":
         idx = {}
-        for ar in CAT["artists"]:
+        for ar in artists:
             idx.setdefault(ar["name"].split()[-1][0].upper(), []).append(artist_id3(ar))
         return ok(artists={"index": [{"name": k, "artist": v} for k, v in sorted(idx.items())], "lastModified": 1, "ignoredArticles": ""})
     if endpoint == "getArtist":
@@ -179,15 +203,15 @@ def handle(endpoint, q):
     if endpoint == "search3":
         term = q.get("query", [""])[0].lower().strip('"')
         hit = lambda x: term in x.lower()
-        return ok(searchResult3={"artist": [artist_id3(a) for a in CAT["artists"] if hit(a["name"])],
+        return ok(searchResult3={"artist": [artist_id3(a) for a in artists if hit(a["name"])],
                                  "album": [album_id3(a) for a in albums if hit(CAT["albums"][a]["name"])],
-                                 "song": [child(s) for s in CAT["songs"] if hit(CAT["songs"][s]["title"]) or hit(CAT["songs"][s]["artist"])][:40]})
+                                 "song": [child(s) for s in song_ids if hit(CAT["songs"][s]["title"]) or hit(CAT["songs"][s]["artist"])][:40]})
     if endpoint == "getStarred2":
-        return ok(starred2={"artist": [artist_id3(a) for a in CAT["artists"] if a["id"] in STARRED],
+        return ok(starred2={"artist": [artist_id3(a) for a in artists if a["id"] in STARRED],
                             "album": [album_id3(a) for a in albums if a in STARRED],
-                            "song": [child(s) for s in CAT["songs"] if s in STARRED]})
+                            "song": [child(s) for s in song_ids if s in STARRED]})
     if endpoint == "getRandomSongs":
-        ids = list(CAT["songs"]); random.shuffle(ids)
+        ids = song_ids[:]; random.shuffle(ids)
         return ok(randomSongs={"song": [child(s) for s in ids[:int(q.get("size", ["10"])[0])]]})
     if endpoint in ("star", "unstar"):
         for i in q.get("id", []) + q.get("albumId", []) + q.get("artistId", []):
@@ -210,6 +234,8 @@ class H(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         p = urllib.parse.urlparse(self.path)
+        if p.path.startswith("/radio/"):                  # TEST ONLY: stands in for the deck's nginx /radio proxy
+            return self._proxy_radio(p)
         m = re.match(r"^/rest/([A-Za-z0-9]+?)(?:\.view)?$", p.path)
         if not m:
             return super().do_GET()
@@ -225,6 +251,24 @@ class H(SimpleHTTPRequestHandler):
                 return self._json(err(70, "not found"))
             return self._file(CAT["songs"][i]["path"], "audio/mpeg")
         self._json(handle(ep, q))
+
+    def _proxy_radio(self, p):
+        target = os.environ.get("XS_ICECAST", "http://127.0.0.1:8010") + p.path[len("/radio"):] + ("?" + p.query if p.query else "")
+        try:
+            r = urllib.request.urlopen(target, timeout=10)
+        except Exception as e:
+            self.send_response(502); self.end_headers(); self.wfile.write(str(e).encode()); return
+        self.send_response(r.status)
+        for k in ("Content-Type", "icy-name", "icy-description"):
+            if r.headers.get(k): self.send_header(k, r.headers[k])
+        self.end_headers()
+        try:
+            while True:
+                chunk = r.read(4096)
+                if not chunk: break
+                self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _json(self, obj):
         b = json.dumps(obj).encode()

@@ -1,6 +1,9 @@
 # CROSS-STREAM · docker compose
-#   engine : Navidrome — scans /music, streams, transcodes, speaks the Subsonic API
-#   deck   : nginx — serves our UI (deck/www) and proxies /rest/* to the engine
+#   engine   : Navidrome — scans /music, streams, transcodes, speaks the Subsonic API; users + libraries live here
+#   deck     : nginx — serves our UI (deck/www), proxies /rest/* to the engine and /radio/* to icecast
+#   channels : builds each channel's track list from channels/channels.toml (Python, stdlib only)
+#   radio    : Liquidsoap — plays every channel, crossfaded, into icecast
+#   icecast  : the live channel streams (internal only; listeners come through the deck)
 # Settings come from .env (copy .env.example). Start:  docker compose up -d
 name: cross-stream
 
@@ -20,6 +23,58 @@ services:
     volumes:
       - ./data/engine:/data                         # Navidrome's database + cache (gitignored)
       - "${MUSIC_DIR:?set MUSIC_DIR in .env}:/music:ro"   # your collection, read-only
+      # More libraries: mount each folder here, then add it in Navidrome (Settings > Libraries) as /music2, ...
+      # - "D:/Music-Other:/music2:ro"
+
+  channels:
+    image: python:3.12-alpine
+    container_name: xs-channels
+    restart: unless-stopped
+    depends_on: [engine]
+    command: ["python", "-u", "/app/xs_channels.py", "--watch"]
+    environment:
+      ENGINE_URL: http://engine:4533
+      RADIO_USER: "${RADIO_USER:-radio}"
+      RADIO_PASSWORD: "${RADIO_PASSWORD:?set RADIO_PASSWORD in .env}"
+      REFRESH_MIN: "${CHANNEL_REFRESH_MIN:-60}"
+    volumes:
+      - ./channels:/app:ro                          # xs_channels.py + channels.toml (edit channels here)
+      - ./data/channels:/channels                   # generated track lists: contain the radio user's token (gitignored)
+    healthcheck:
+      test: ["CMD", "test", "-f", "/channels/channels.json"]
+      interval: 10s
+      retries: 60
+
+  icecast:
+    image: libretime/icecast:2.4.4
+    container_name: xs-icecast
+    restart: unless-stopped
+    environment:
+      ICECAST_SOURCE_PASSWORD: "${ICECAST_SOURCE_PASSWORD:?set ICECAST_SOURCE_PASSWORD in .env}"
+      ICECAST_RELAY_PASSWORD: "${ICECAST_SOURCE_PASSWORD}"
+      ICECAST_ADMIN_PASSWORD: "${ICECAST_ADMIN_PASSWORD:?set ICECAST_ADMIN_PASSWORD in .env}"
+      ICECAST_HOSTNAME: localhost
+      ICECAST_MAX_SOURCES: "32"                     # one per channel
+      ICECAST_MAX_CLIENTS: "100"
+    # no ports: reached only through the deck at /radio/
+
+  radio:
+    image: savonet/liquidsoap:${LIQUIDSOAP_TAG:-v2.3.3}
+    container_name: xs-radio
+    restart: unless-stopped
+    depends_on:
+      icecast: { condition: service_started }
+      channels: { condition: service_healthy }
+    entrypoint: ["liquidsoap"]
+    command: ["/radio/radio.liq"]
+    environment:
+      CHANNELS_DIR: /channels
+      ICECAST_HOST: icecast
+      ICECAST_PORT: "8000"
+      ICECAST_SOURCE_PASSWORD: "${ICECAST_SOURCE_PASSWORD}"
+    volumes:
+      - ./radio:/radio:ro
+      - ./data/channels:/channels:ro
 
   deck:
     image: nginx:1.27-alpine

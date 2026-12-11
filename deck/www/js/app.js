@@ -35,6 +35,12 @@
   player.on("time", (t, d) => { dial.set(t, d, buffering); $("#mini-bar").style.width = d ? `${t / d * 100}%` : "0"; });
   player.on("error", m => toast(m, true));
   player.on("track", s => {
+    if (!s) {
+      $("#np-art").src = $("#mini-art").src = "img/nocover.svg";
+      $("#np-title").textContent = $("#mini-title").textContent = "—";
+      ["#np-artist", "#np-album", "#np-tech", "#mini-artist"].forEach(k => { $(k).textContent = ""; });
+      dial.set(0, 0, false); return;
+    }
     const art = S.url.cover(s.coverArt || s.albumId, 300);
     $("#np-art").src = art; $("#mini-art").src = art;
     $("#np-title").textContent = $("#mini-title").textContent = s.title || "—";
@@ -48,6 +54,21 @@
     highlightNow();
   });
   player.on("queue", (q, i) => renderQueue(q, i));
+  player.on("live", ch => {
+    dial.setLive(!!ch);
+    document.body.classList.toggle("is-live", !!ch);
+    if (!ch) { if (!player.current) player._emit("track", null, -1); return; }
+    $("#np-art").src = $("#mini-art").src = "img/channel.svg";
+    $("#np-title").textContent = $("#mini-title").textContent = ch.title;
+    $("#np-artist").textContent = $("#mini-artist").textContent = ch.now || "tuning…";
+    $("#np-album").textContent = ch.description || "";
+    $("#np-tech").textContent = `LIVE · ${ch.bitrate || "?"} kbps · ${plural(ch.listeners ?? 0, "listener")}`;
+    markStar(null);
+    if ("mediaSession" in navigator) try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: ch.now || ch.title, artist: ch.title, album: "CROSS-STREAM channel" });
+    } catch (e) { /* unsupported */ }
+    highlightChannels();
+  });
   player.on("modes", p => {
     $("#b-shuffle").classList.toggle("on", p.shuffled);
     const r = $("#b-repeat"); r.classList.toggle("on", p.repeat !== "off"); r.classList.toggle("one", p.repeat === "one");
@@ -76,7 +97,7 @@
   });
 
   function renderQueue(q, i) {
-    $("#q-count").textContent = q.length ? `${i + 1} / ${q.length}` : "empty";
+    $("#q-count").textContent = q.length ? `${i >= 0 ? i + 1 : "–"} / ${q.length}` : "empty";
     const from = Math.max(0, i - 2), list = q.slice(from, from + 60);
     $("#queue").innerHTML = list.map((s, k) => `
       <li data-k="${from + k}" class="${from + k === i ? "now" : ""}">
@@ -91,9 +112,98 @@
     const li = e.target.closest("li[data-k]"); if (li) player.jump(+li.dataset.k);
   };
 
+  // ---------------------------------------------------------------- libraries (per user)
+  async function loadLibraries() {
+    const sel = $("#lib");
+    try {
+      const libs = await S.libraries();
+      $("#lib-wrap").hidden = libs.length < 2;
+      sel.innerHTML = `<option value="">All libraries</option>` + libs.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("");
+      if (S.library() && !libs.some(l => String(l.id) === S.library())) S.setLibrary("");   // library removed or access revoked
+      sel.value = S.library();
+    } catch (e) { $("#lib-wrap").hidden = true; }
+  }
+  $("#lib").onchange = e => { S.setLibrary(e.target.value); toast(e.target.value ? `Library: ${e.target.selectedOptions[0].text}` : "All libraries"); route(); };
+
+  // ---------------------------------------------------------------- channels (Liquidsoap -> Icecast, proxied at /radio)
+  let channels = [], chanTimer = null;
+  // Icecast 2.4 quirks: titles arrive with HTML numeric entities (&#8212;); names/descriptions sent as
+  // ice-* headers arrive as UTF-8 read as Latin-1 ("Â·"). Undo both so accents and symbols show right.
+  function iceText(v) {
+    let s = String(v ?? "").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    if (/[\u00C2-\u00F4][\u0080-\u00BF]/.test(s) && [...s].every(c => c.charCodeAt(0) < 256)) {
+      try { s = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from([...s].map(c => c.charCodeAt(0)))); } catch (e) { /* not mojibake */ }
+    }
+    return s;
+  }
+  async function fetchChannels() {
+    const r = await fetch(`radio/status-json.xsl?xs=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(`radio offline (HTTP ${r.status})`);
+    const j = JSON.parse((await r.text()).replace(/"bitrate":\s*(\d+)\s*kbps/g, '"bitrate":$1'));   // Icecast can emit "128 kbps" unquoted
+    let src = j.icestats?.source || [];
+    if (!Array.isArray(src)) src = [src];
+    return src.map(s => {
+      const mount = new URL(s.listenurl, location.href).pathname;
+      const now = iceText([s.artist, s.title].filter(Boolean).join(" – "));
+      const desc = iceText(s.server_description);
+      return { id: mount.replace(/^\//, ""), mount, title: iceText(s.server_name) || mount, description: /^unspecified/i.test(desc) ? "" : desc,
+        genre: s.genre || "", listeners: s.listeners ?? 0, bitrate: s.bitrate || s["ice-bitrate"] || s.audio_bitrate && Math.round(s.audio_bitrate / 1000), now,
+        since: s.stream_start_iso8601 || "" };
+    }).sort((a, b) => a.title.localeCompare(b.title));
+  }
+  async function pollChannels() {
+    clearTimeout(chanTimer);
+    const onView = location.hash.startsWith("#/channels");
+    if (!onView && !player.live) return;
+    try {
+      channels = await fetchChannels();
+      if (player.live) {
+        const c = channels.find(x => x.mount === player.live.mount);
+        if (c) { Object.assign(player.live, c); player._emit("live", player.live); }
+      }
+      if (onView) renderChannels();
+    } catch (e) {
+      if (onView) $("#chgrid") && ($("#chgrid").innerHTML = `<p class="empty">Channels are offline: ${esc(e.message)}. Is the radio part of the stack running? (docker compose ps)</p>`);
+    }
+    chanTimer = setTimeout(pollChannels, 8000);
+  }
+  function highlightChannels() {
+    document.getElementById("view").querySelectorAll(".chan").forEach(c => {
+      const on = !!player.live && c.dataset.mount === player.live.mount;
+      c.classList.toggle("on", on);
+      const b = c.querySelector("[data-tune]"); if (b) b.textContent = on ? "◼ Tuned" : "◉ Tune in";
+    });
+  }
+  function renderChannels() {
+    const grid = $("#chgrid"); if (!grid) return;
+    $("#chcount").textContent = plural(channels.length, "channel") + " · " + plural(channels.reduce((n, c) => n + (+c.listeners || 0), 0), "listener");
+    grid.innerHTML = channels.length ? channels.map(c => `
+      <article class="chan" data-mount="${esc(c.mount)}">
+        <header><span class="pill">● LIVE</span><span class="lis">${plural(+c.listeners || 0, "listener")}</span></header>
+        <h3>${esc(c.title)}</h3>
+        <p class="desc">${esc(c.description)}</p>
+        <p class="now"><em>NOW</em> ${esc(c.now || "—")}</p>
+        <footer><button class="btn primary" data-tune="${esc(c.mount)}">${player.live?.mount === c.mount ? "◼ Tuned" : "◉ Tune in"}</button><span>${esc(c.bitrate ? c.bitrate + " kbps" : "")} · ${esc(c.mount)}</span></footer>
+      </article>`).join("") : `<p class="empty">No channels on air. Channels are defined in channels/channels.toml; after editing it run <code>docker compose restart radio</code>.</p>`;
+    highlightChannels();
+  }
+  async function vChannels() {
+    document.getElementById("view").innerHTML = `<div class="h"><h1>Channels</h1><span class="count" id="chcount"></span></div>
+      <p class="lede">Live radio: everyone tuned to a channel hears the same thing. Your own queue is separate.</p>
+      <div class="chgrid" id="chgrid"><p class="loading">SCANNING THE DIAL</p></div>`;
+    pollChannels();
+  }
+  document.getElementById("view").addEventListener("click", e => {
+    const b = e.target.closest("[data-tune]"); if (!b) return;
+    const c = channels.find(x => x.mount === b.dataset.tune); if (!c) return;
+    if (player.live?.mount === c.mount) { player.untune(); highlightChannels(); return; }
+    player.tune({ ...c }); pollChannels();
+  });
+
   // ---------------------------------------------------------------- stars
   function isStarred(x) { return starredIds.has(x.id) || !!x.starred; }
-  function markStar(s) { const b = $("#b-star"); const on = s && isStarred(s); b.textContent = on ? "★" : "☆"; b.classList.toggle("starred", on); }
+  function markStar(s) { const b = $("#b-star"); b.disabled = !s; const on = s && isStarred(s); b.textContent = on ? "★" : "☆"; b.classList.toggle("starred", on); }
   async function toggleStar(x, btn) {
     const on = isStarred(x);
     try {
@@ -307,6 +417,7 @@
       else if (name === "album") await vAlbum(a);
       else if (name === "starred") await vStarred();
       else if (name === "search") await vSearch(a);
+      else if (name === "channels") await vChannels();
       else await vHome();
       highlightNow();
     } catch (e) {
@@ -326,7 +437,10 @@
   async function enter() {
     $("#login").hidden = true; $("#app").hidden = false;
     $("#who").textContent = S.user();
+    player.setUser(S.user());
+    starredIds = new Set();
     pollScan();
+    loadLibraries();
     S.starred().then(st => (st.song || []).concat(st.album || [], st.artist || []).forEach(x => starredIds.add(x.id))).catch(() => { /* stars are cosmetic */ });
     player.restore();
     route();
@@ -344,7 +458,7 @@
       $("#login-msg").textContent = er.code === 40 ? "Wrong user or password." : er.message;
     } finally { btn.disabled = false; btn.textContent = "CONNECT"; }
   };
-  $("#logout").onclick = () => { player.pause(); S.logout(); showLogin("Signed out."); };
+  $("#logout").onclick = () => { player.untune(); player.setUser(""); S.logout(); showLogin("Signed out."); };
 
   (async function boot() {
     if (!S.restore()) return showLogin();

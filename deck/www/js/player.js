@@ -3,7 +3,7 @@
 (function (root) {
   "use strict";
   const S = root.Subsonic;
-  const SAVE_KEY = "xs.queue";
+  const SAVE_BASE = "xs.queue.";              // + user: each account keeps its own queue on a shared browser
 
   class Player {
     constructor(audio) {
@@ -14,7 +14,19 @@
       this.quality = 0;                       // maxBitRate in kbps, 0 = original
       this.scrobbled = false;
       this.handlers = {};
+      this.user = "";
+      this.live = null;                       // { id, mount, title, description } while tuned to a channel
+      this.tunedAt = 0;
       this._wire();
+    }
+
+    // switch account: stop, forget the old queue in memory (it stays saved under the old user), load this user's
+    setUser(u) {
+      this.a.pause(); this.a.removeAttribute("src"); this.a.load();
+      this.queue = []; this.i = -1; this.order = null; this.live = null;
+      this.user = u || "";
+      this._emit("queue", this.queue, this.i);
+      this._emit("track", null, -1);
     }
 
     on(ev, f) { (this.handlers[ev] = this.handlers[ev] || []).push(f); }
@@ -38,8 +50,12 @@
           S.scrobble(this.current.id, true).catch(() => { /* a missed scrobble is not worth an alert */ });
         }
       });
-      a.addEventListener("ended", () => this.next(true));
+      a.addEventListener("ended", () => {
+        if (this.live) return this._reconnect("channel stream ended");
+        this.next(true);
+      });
       a.addEventListener("error", () => {
+        if (this.live) return this._reconnect(a.error?.message || "channel stream error");
         if (!this.current) return;
         this._emit("error", `Can't play "${this.current.title}" (${a.error?.message || "media error " + (a.error?.code ?? "?")})`);
       });
@@ -52,9 +68,28 @@
       }
     }
 
+    // ---------------------------------------------------------------- live channels (Icecast via /radio)
+    tune(ch) {
+      this.live = ch; this.i = -1; this.scrobbled = true;
+      this.tunedAt = Date.now(); this._retries = 0;
+      this.a.src = `radio${ch.mount}?xs=${Date.now()}`;   // fresh URL: always join at the live edge
+      this._emit("live", ch);
+      this._emit("queue", this.queue, this.i);
+      this.play();
+    }
+    untune() { if (!this.live) return; this.live = null; this.a.pause(); this.a.removeAttribute("src"); this.a.load(); this._emit("live", null); }
+    _reconnect(why) {
+      const ch = this.live; if (!ch) return;
+      this._retries = (this._retries || 0) + 1;
+      if (this._retries > 5) { this._emit("error", `${ch.title}: ${why} (gave up after 5 tries)`); return this.untune(); }
+      this._emit("buffering", true);
+      setTimeout(() => { if (this.live === ch) { this.a.src = `radio${ch.mount}?xs=${Date.now()}`; this.play(); } }, 1500 * this._retries);
+    }
+
     _dur() { return isFinite(this.a.duration) && this.a.duration > 0 ? this.a.duration : (this.current?.duration || 0); }
 
     load(songs, start = 0, autoplay = true) {
+      if (this.live) { this.live = null; this._emit("live", null); }
       this.queue = songs.slice(); this.order = null;
       if (this.shuffled) this._shuffleOrder(start);
       this._go(start, autoplay);
@@ -96,6 +131,7 @@
 
     _go(k, autoplay = true, resumeAt = 0) {
       if (k < 0 || k >= this.queue.length) return;
+      if (this.live) { this.live = null; this._emit("live", null); }
       this.i = k; this.scrobbled = false;
       const s = this.current;
       this.a.src = S.url.stream(s.id, this.quality);
@@ -122,15 +158,17 @@
 
     play() {
       this._emit("gesture");                  // first user gesture: lets the spectrogram start its audio context
+      if (this.live && this.a.paused && this.a.currentTime > 0) this.a.src = `radio${this.live.mount}?xs=${Date.now()}`;  // resume = rejoin live
       const p = this.a.play();
       if (p && p.catch) p.catch(e => { if (e.name !== "AbortError") this._emit("error", `Playback blocked: ${e.message}`); });
     }
     pause() { this.a.pause(); }
-    toggle() { if (!this.current) return; this.a.paused ? this.play() : this.pause(); }
-    seek(t) { if (isFinite(t)) this.a.currentTime = Math.max(0, Math.min(t, this._dur() || t)); }
+    toggle() { if (!this.current && !this.live) return; this.a.paused ? this.play() : this.pause(); }
+    seek(t) { if (this.live) return; if (isFinite(t)) this.a.currentTime = Math.max(0, Math.min(t, this._dur() || t)); }
     jump(k) { this._go(k); }
 
     next(auto = false) {
+      if (this.live) return;
       if (auto && this.repeat === "one") { this.seek(0); return this.play(); }
       const k = this._step(+1);
       if (k < 0) { this.pause(); this.seek(0); this._emit("state", "ended"); return; }
@@ -138,6 +176,7 @@
     }
 
     prev() {
+      if (this.live) return;
       if (this.a.currentTime > 4) return this.seek(0);
       const k = this._step(-1);
       if (k >= 0) this._go(k); else this.seek(0);
@@ -155,7 +194,8 @@
 
     _save() {
       try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify({
+        if (!this.user || this.live) return;     // live channels aren't a queue
+        localStorage.setItem(SAVE_BASE + this.user, JSON.stringify({
           q: this.queue.slice(0, 500), i: this.i, t: this.a.currentTime || 0, repeat: this.repeat,
           shuffled: this.shuffled, vol: this.a.volume, quality: this.quality,
         }));
@@ -164,7 +204,7 @@
 
     restore() {
       try {
-        const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+        const s = JSON.parse(localStorage.getItem(SAVE_BASE + this.user) || "null");
         if (!s) return false;
         this.repeat = s.repeat || "off"; this.shuffled = !!s.shuffled;
         this.a.volume = typeof s.vol === "number" ? s.vol : 1; this.quality = s.quality || 0;

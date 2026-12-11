@@ -1,0 +1,35 @@
+# CROSS-STREAM channels. One [channel.<id>] block per channel; <id> becomes the stream address /radio/<id>.
+# After adding or removing a channel:   docker compose restart channels radio
+# Track lists refresh by themselves every REFRESH_MIN minutes (.env).
+#
+# source = "random"    random tracks          options: size, genre, from_year, to_year, library
+#          "genre"     every track in a genre options: genre (required), size
+#          "playlist"  a Navidrome playlist   options: playlist (its name; the radio user must be able to see it:
+#                                                      make it public, or create it as the radio user)
+#          "starred"   tracks the radio user starred
+#          "newest"    tracks from the most recently added albums   options: albums
+# shuffle = true|false  play order (default true; playlists default false)
+# library = <id>        limit "random" to one library (ids are in Navidrome's admin UI)
+
+[channel.deck]
+title = "Deck Radio"
+description = "Random pulls from the whole collection"
+source = "random"
+size = 300
+
+[channel.fresh]
+title = "Fresh Ink"
+description = "Whatever was added most recently"
+source = "newest"
+albums = 30
+
+# [channel.dark-country]
+# title = "Dark Country"
+# description = "Rob Zombie meets the outlaws"
+# source = "playlist"
+# playlist = "Dark Country"
+#
+# [channel.jazz]
+# title = "Blue Room"
+# source = "genre"
+# genre = "Jazz"

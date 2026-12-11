@@ -105,11 +105,11 @@
     constructor(canvas, onSeek) {
       this.c = canvas; this.g = canvas.getContext("2d");
       this.onSeek = onSeek;
-      this.pos = 0; this.dur = 0; this.buffering = false; this.hover = -1;
+      this.pos = 0; this.dur = 0; this.buffering = false; this.hover = -1; this.live = false;
       this.segments = 48; this.sweep = Math.PI * 1.5; this.start = Math.PI * 0.75;
       new ResizeObserver(() => { fit(this.c); this.draw(); }).observe(canvas);
-      canvas.addEventListener("click", e => { const f = this._frac(e); if (f !== null && this.dur) this.onSeek(f * this.dur); });
-      canvas.addEventListener("mousemove", e => { const f = this._frac(e); this.hover = f === null ? -1 : f; this.draw(); });
+      canvas.addEventListener("click", e => { if (this.live) return; const f = this._frac(e); if (f !== null && this.dur) this.onSeek(f * this.dur); });
+      canvas.addEventListener("mousemove", e => { if (this.live) return; const f = this._frac(e); this.hover = f === null ? -1 : f; this.draw(); });
       canvas.addEventListener("mouseleave", () => { this.hover = -1; this.draw(); });
       fit(canvas);
     }
@@ -125,6 +125,7 @@
     }
 
     set(pos, dur, buffering) { this.pos = pos || 0; this.dur = dur || 0; this.buffering = !!buffering; this.draw(); }
+    setLive(on) { this.live = !!on; this.hover = -1; this.c.style.cursor = on ? "default" : "pointer"; this.draw(); }
 
     _segColor(i) {                              // yellow -> green -> blue across the arc
       const t = i / (this.segments - 1);
@@ -134,12 +135,29 @@
       return `rgb(${c[0]},${c[1]},${c[2]})`;
     }
 
+    _drawLive(g, cx, cy, R, r) {               // live channel: no end, so a comet runs round the ring
+      const head = Math.floor(this.pos * 4) % this.segments, gap = 0.018;
+      for (let i = 0; i < this.segments; i++) {
+        const a0 = this.start + this.sweep * i / this.segments + gap, a1 = this.start + this.sweep * (i + 1) / this.segments - gap;
+        const d = (head - i + this.segments) % this.segments, on = d < 8;
+        g.beginPath(); g.arc(cx, cy, R, a0, a1); g.arc(cx, cy, r, a1, a0, true); g.closePath();
+        g.fillStyle = on ? `rgba(255,106,26,${1 - d / 8})` : "rgba(255,106,26,0.10)";
+        g.shadowColor = "#ff6a1a"; g.shadowBlur = on ? R * 0.06 : 0; g.fill();
+      }
+      g.shadowBlur = 0; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillStyle = "#ff6a1a"; g.font = `900 ${Math.round(R * 0.28)}px Orbitron, sans-serif`; g.fillText("LIVE", cx, cy - R * 0.06);
+      const s = Math.floor(this.pos), t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      g.fillStyle = "#6f8fa0"; g.font = `${Math.round(R * 0.13)}px "Share Tech Mono", monospace`;
+      g.fillText(this.buffering ? "TUNING" : `tuned in ${t}`, cx, cy + R * 0.22);
+    }
+
     draw() {
       const g = this.g, w = this.c.width, h = this.c.height, cx = w / 2, cy = h / 2;
       const R = Math.min(w, h) / 2 * 0.94, r = R * 0.74;
       g.clearRect(0, 0, w, h);
       const frac = this.dur ? Math.min(1, this.pos / this.dur) : 0;
       const lit = Math.round(frac * this.segments);
+      if (this.live) return this._drawLive(g, cx, cy, R, r);
       const gap = 0.018;
       for (let i = 0; i < this.segments; i++) {
         const a0 = this.start + this.sweep * i / this.segments + gap, a1 = this.start + this.sweep * (i + 1) / this.segments - gap;
