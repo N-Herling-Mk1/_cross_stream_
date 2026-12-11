@@ -32,7 +32,8 @@ code { font-family: var(--mono); color: var(--amber); }
 .login { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; }
 .login-card { width: min(380px, 100%); padding: 34px 30px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
   box-shadow: 0 0 60px rgba(25, 230, 255, .08), inset 0 0 0 1px rgba(255, 255, 255, .02); display: grid; gap: 14px; text-align: center; }
-.login-card img { margin: 0 auto; filter: drop-shadow(0 0 14px rgba(25, 230, 255, .4)); }
+.login-card img { margin: 0 auto; border-radius: 18px; filter: drop-shadow(0 0 18px rgba(25, 230, 255, .45)); }
+.brand .logo { border-radius: 7px; filter: drop-shadow(0 0 6px rgba(25, 230, 255, .35)); }
 .login-card h1 { margin: 0; font: 900 26px var(--orb); letter-spacing: .14em; color: var(--white); }
 .login-card h1 span, .brand span { color: var(--orange); }
 .login-card .sub { margin: -8px 0 6px; font: 13px var(--mono); color: var(--dim); letter-spacing: .2em; text-transform: uppercase; }

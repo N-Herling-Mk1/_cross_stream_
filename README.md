@@ -1,3 +1,5 @@
+<p align="center"><img src="deck/www/img/icon-512.png" alt="CROSS-STREAM logo" width="180"></p>
+
 # CROSS-STREAM
 
 Self-hosted music streaming from your own collection, on your own machine.
